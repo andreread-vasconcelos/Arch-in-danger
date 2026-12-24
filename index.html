@@ -1148,14 +1148,49 @@
       const worldX=260+i*410;
       const x=worldX-offset;
       if(x<-100||x>W+100) continue;
-      const scale=.82+seededNoise(i+6200)*.28;
-      const trunkH=50*scale;
-      ctx.fillStyle=level===2?'#283328':'#66533d';ctx.fillRect(x-5,boulevardY-trunkH,10,trunkH);
-      ctx.fillStyle=level===2?'#183b35':'#31734d';
-      ctx.beginPath();ctx.arc(x,boulevardY-trunkH-24,27*scale,0,Math.PI*2);ctx.arc(x-19,boulevardY-trunkH-12,21*scale,0,Math.PI*2);ctx.arc(x+20,boulevardY-trunkH-10,22*scale,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle=level===2?'rgba(71,138,117,.34)':'rgba(117,181,113,.72)';ctx.beginPath();ctx.arc(x-8,boulevardY-trunkH-30,14*scale,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle=level===2?'#313943':'#938c79';ctx.fillRect(x-33,boulevardY-9,66,9);
-      ctx.fillStyle=level===2?'#112b27':'#385e3f';ctx.fillRect(x-28,boulevardY-18,56,9);
+      // Stable, individually seeded botanical silhouettes.
+      const n=k=>seededNoise(6200+i*137+k*19+level*701);
+      const species=(i*5+Math.floor(i/6)+level)%6;
+      const h=76+n(1)*55, w=23+n(2)*20, lean=(n(3)-.5)*15;
+      const night=level===2;
+      const palettes=night?['#203c32','#355648','#52705a']:species===2?['#70402d','#a65b32','#d99b4b']:['#244c35','#47764a','#83a45e'];
+      ctx.save();
+      ctx.translate(x,boulevardY-5);
+      ctx.fillStyle=night?'rgba(0,0,0,.35)':'rgba(24,38,30,.23)';
+      ctx.beginPath();ctx.ellipse(12,3,w+12,6,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=night?'#313943':'#938c79';ctx.fillRect(-w-5,-4,w*2+10,7);
+      ctx.fillStyle=night?'#172d26':'#536b43';ctx.fillRect(-w,-9,w*2,5);
+      ctx.strokeStyle=species===3?(night?'#87918b':'#d5d0bc'):(night?'#403e35':'#72533c');
+      ctx.lineCap='round';ctx.lineWidth=5+n(4)*5;
+      ctx.beginPath();ctx.moveTo(0,-7);ctx.quadraticCurveTo(-lean*.3,-h*.45,lean,-h*.86);ctx.stroke();
+      const crown=(cx,cy,rx,ry,k)=>{
+        ctx.fillStyle=palettes[0];ctx.beginPath();ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);ctx.fill();
+        for(let j=0;j<8;j++){
+          const ang=n(k+j*4)*Math.PI*2,rad=.25+n(k+j*4+1)*.58;
+          ctx.fillStyle=palettes[1+(j%3===0?1:0)];
+          ctx.beginPath();ctx.ellipse(cx+Math.cos(ang)*rx*rad,cy+Math.sin(ang)*ry*rad,rx*(.19+n(k+j*4+2)*.18),ry*(.18+n(k+j*4+3)*.2),ang,0,Math.PI*2);ctx.fill();
+        }
+      };
+      if(species===1){
+        // Pine: layered tapering evergreen boughs.
+        for(let j=0;j<6;j++){
+          const cy=-h*.98+j*h*.105,rx=w*(.22+j*.15);
+          ctx.fillStyle=palettes[j%2];ctx.beginPath();ctx.moveTo(lean,cy-h*.13);ctx.lineTo(lean-rx,cy+h*.12);ctx.quadraticCurveTo(lean,cy+h*.07,lean+rx,cy+h*.12);ctx.closePath();ctx.fill();
+        }
+      }else{
+        const count=species===3?5:7;
+        for(let j=0;j<count;j++){
+          const dx=(n(40+j*3)-.5)*w*1.65,dy=-h*(.53+n(41+j*3)*.43);
+          ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(lean*.3,-h*.34);ctx.quadraticCurveTo(dx*.5,-h*.56,dx+lean,dy);ctx.stroke();
+          crown(dx+lean,dy,w*(species===3?.38:.48+n(42+j*3)*.22),h*(species===4?.20:.12),100+j*40);
+          if(species===4){
+            ctx.strokeStyle=palettes[1];ctx.lineWidth=1.5;
+            for(let k=0;k<5;k++){const xx=dx+lean+(k-2)*w*.17;ctx.beginPath();ctx.moveTo(xx,dy);ctx.quadraticCurveTo(xx+5,dy+h*.14,xx-2,dy+h*.27);ctx.stroke();}
+          }
+        }
+      }
+      if(species===3){ctx.strokeStyle=night?'#333c3a':'#645f53';ctx.lineWidth=1.4;for(let j=0;j<5;j++){const yy=-12-j*h*.075;ctx.beginPath();ctx.moveTo(-3,yy);ctx.lineTo(3,yy-1);ctx.stroke();}}
+      ctx.restore();
 
       if(i%2===0){
         const lampX=x+112;
