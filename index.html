@@ -147,6 +147,7 @@
   let gameOver = false;
   let win = false;
   let flash = 0;
+  let deathFX=null;
   let frame = 0;
   let bossMode = false;
   let bossDefeated = false;
@@ -506,6 +507,7 @@
   }
 
   function resetGame(){
+    deathFX=null;
     cameraX=0; score=0; money=0; gameOver=false; win=false; flash=0; frame=0; bossMode=false; bossDefeated=false; bossIntroTimer=0; playerInvuln=0; boss=null; level=1; transitionTimer=0; levelBannerTimer=0; portalTimer=0; portalTargetX=0; portalDestination=''; portalTeleported=false; throwCooldown=0;
     player={x:70,y:360,w:30,h:44,vx:0,vy:0,onGround:false,lives:3,jetpack:false,lastCheckpoint:70,jumpsUsed:0,facing:1,attackTimer:0,attackImpactPlayed:false};
     jumpPressed=false;
@@ -638,9 +640,29 @@
     return {x:boss.x-95+swing,y:active?groundY-62:boss.y+92,w:48,h:48};
   }
 
+  function deathSound(reverse){
+    runWithAudio(ac=>{
+      const t=ac.currentTime;
+      for(let i=0;i<5;i++){
+        const o=ac.createOscillator(),g=ac.createGain();
+        o.type=i===0?'triangle':'sine';
+        const f=reverse?180+i*100:680+i*170;
+        o.frequency.setValueAtTime(f,t+i*.025);
+        o.frequency.exponentialRampToValueAtTime(reverse?f*2.1:f*.28,t+i*.025+.24);
+        g.gain.setValueAtTime(.035,t+i*.025);
+        g.gain.exponentialRampToValueAtTime(.0001,t+i*.025+.3);
+        o.connect(g);g.connect(ac.destination);o.start(t+i*.025);o.stop(t+i*.025+.31);
+      }
+    });
+  }
   function respawn(){
+    if(deathFX) return;
     player.lives--;
-    flash=18;
+    deathFX={age:0,x:player.x+player.w/2,y:clamp(player.y+player.h/2,35,H-55),parts:Array.from({length:32},(_,i)=>({a:i*2.39996,v:1.4+Math.random()*3.2,r:3+Math.random()*9,spin:(Math.random()-.5)*.22}))};
+    player.vx=0;player.vy=0;
+    deathSound(false);
+  }
+  function finishRespawn(){
     if(player.lives<=0){ gameOver=true; return; }
     player.x=player.lastCheckpoint;
     player.y=240;
@@ -703,6 +725,16 @@
   function update(){
     frame++;
     if(gameOver || win) return;
+    if(deathFX){
+      deathFX.age++;
+      if(deathFX.age===48){
+        finishRespawn();
+        if(gameOver){deathFX=null;return;}
+        deathSound(true);
+      }
+      if(deathFX.age>=90){deathFX=null;jumpPressed=false;attackPressed=false;throwPressed=false;enterPressed=false;}
+      return;
+    }
 
     if(portalTimer>0){
       portalTimer--;
@@ -908,17 +940,17 @@
     thrownTools=thrownTools.filter(tool=>!tool.hit && tool.x>cameraX-80 && tool.x<cameraX+W+180 && tool.y<H+80);
 
     for(const h of hazards){
-      if(!h.destroyed && rectHit(player,h)){ respawn(); break; }
+      if(playerInvuln<=0 && !h.destroyed && rectHit(player,h)){ respawn(); return; }
     }
 
     for(const e of enemies){
       if(!e.alive) continue;
       e.x += e.dir*1.35;
       if(e.x<e.minX || e.x>e.maxX) e.dir*=-1;
-      if(rectHit(player,e)){ respawn(); break; }
+      if(playerInvuln<=0 && rectHit(player,e)){ respawn(); return; }
     }
 
-    if(player.y>H+180) respawn();
+    if(player.y>H+180){respawn();return;}
 
     if(level===1 && !bossMode && !bossDefeated && player.x>=NORMAL_WORLD_END-40){
       startBossLevel();
@@ -956,7 +988,7 @@
         const weapon=boss.type==='crane'?craneBallBox():bossBucketBox();
         const dangerousWeapon=boss.slamTimer>0 && (boss.type==='crane' || boss.slamTimer<24);
         if(playerInvuln<=0 && (rectHit(player,boss) || (dangerousWeapon && rectHit(player,weapon)))){
-          respawn();
+          respawn();return;
         }
       }
     }
@@ -1526,6 +1558,30 @@
     ctx.restore();
   }
 
+  function drawDeathFX(){
+    const d=deathFX,t=d.age,rebuild=t>=48;
+    const p=rebuild?Math.max(0,1-(t-48)/42):t/48;
+    const x=rebuild?sx(player.x+player.w/2):sx(d.x),y=rebuild?player.y+player.h/2:d.y;
+    ctx.save();ctx.translate(x,y);
+    ctx.strokeStyle='#80e4ff';ctx.lineWidth=1.4;
+    ctx.globalAlpha=rebuild?.35+.65*(1-p):1-p*.8;
+    const radius=12+p*75;
+    ctx.beginPath();ctx.arc(0,0,radius,0,Math.PI*2);ctx.stroke();
+    ctx.setLineDash([4,5]);ctx.strokeRect(-radius*.72,-radius*.72,radius*1.44,radius*1.44);ctx.setLineDash([]);
+    for(let i=0;i<d.parts.length;i++){
+      const q=d.parts[i],dist=p*q.v*28;
+      ctx.save();ctx.translate(Math.cos(q.a)*dist,Math.sin(q.a)*dist+(rebuild?0:p*p*30));ctx.rotate(q.a+t*q.spin);
+      ctx.strokeStyle=i%5===0?'#ffe6a1':'#75d9ff';
+      ctx.beginPath();ctx.moveTo(-q.r,0);ctx.lineTo(0,-q.r);ctx.lineTo(q.r,q.r*.6);ctx.closePath();ctx.stroke();
+      if(i%4===0){ctx.strokeRect(-q.r,-q.r*.5,q.r*2,q.r);ctx.beginPath();ctx.moveTo(-q.r,0);ctx.lineTo(q.r,0);ctx.stroke();}
+      ctx.restore();
+    }
+    if(rebuild){
+      ctx.globalAlpha=1-p;ctx.strokeStyle='#b7efff';ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(0,-15,8,0,Math.PI*2);ctx.moveTo(0,-7);ctx.lineTo(0,9);ctx.lineTo(-9,22);ctx.moveTo(0,9);ctx.lineTo(9,22);ctx.moveTo(-12,0);ctx.lineTo(12,0);ctx.stroke();
+    }
+    ctx.restore();
+  }
   function render(){
     ctx.setTransform(1,0,0,1,0,0);
     ctx.globalAlpha=1;
@@ -1643,9 +1699,12 @@
     }
     ctx.globalAlpha=1;
 
-    drawPlayerShadow();
+    if(!deathFX) drawPlayerShadow();
     drawBoss();
-    drawPlayer();
+    if(deathFX){
+      if(deathFX.age>=48){ctx.save();ctx.globalAlpha=Math.min(1,(deathFX.age-48)/42);drawPlayer();ctx.restore();}
+      drawDeathFX();
+    }else drawPlayer();
     drawBuildingEntrancePrompt();
 
     ctx.fillStyle='rgba(10,14,18,.78)';ctx.fillRect(16,16,300,62);
