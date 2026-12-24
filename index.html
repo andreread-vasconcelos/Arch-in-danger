@@ -179,7 +179,8 @@
   let gameOver = false;
   let win = false;
   let flash = 0;
-  let deathFX=null;
+  let deathFX=null, interior=null;
+  const completedInteriors=new Set();
   let frame = 0;
   let bossMode = false;
   let bossDefeated = false;
@@ -544,7 +545,7 @@
   }
 
   function resetGame(){
-    deathFX=null;
+    deathFX=null;interior=null;completedInteriors.clear();
     cameraX=0; score=0; money=0; gameOver=false; win=false; flash=0; frame=0; bossMode=false; bossDefeated=false; bossIntroTimer=0; playerInvuln=0; boss=null; level=1; transitionTimer=0; levelBannerTimer=0; portalTimer=0; portalTargetX=0; portalDestination=''; portalTeleported=false; throwCooldown=0;
     player={x:70,y:360,w:30,h:44,vx:0,vy:0,onGround:false,lives:3,jetpack:false,lastCheckpoint:70,jumpsUsed:0,facing:1,attackTimer:0,attackImpactPlayed:false};
     jumpPressed=false;
@@ -734,7 +735,7 @@
     if(level!==1 || !walkthroughBuildings) return null;
     const center=player.x+player.w/2;
     const feet=player.y+player.h;
-    return walkthroughBuildings.find(b=>{
+    return [...walkthroughBuildings,{x:9250,w:200,label:'SITE CABIN',tone:3}].find(b=>{
       const doorCenter=b.x+b.w/2;
       return Math.abs(center-doorCenter)<58 && Math.abs(feet-groundY)<12;
     }) || null;
@@ -742,26 +743,80 @@
 
   function enterBuildingShortcut(){
     const building=buildingAtDoor();
-    if(!building) return false;
-    const index=walkthroughBuildings.indexOf(building);
-    const next=walkthroughBuildings[index+1];
-    if(next){
-      portalTargetX=next.x+next.w/2-player.w/2;
-      portalDestination=next.label;
-    }else{
-      portalTargetX=9350;
-      portalDestination='FINAL SITE CABIN';
+    if(!building)return false;
+    const k=building.tone;
+    const floor=475, length=2600;
+    const platforms=Array.from({length:8},(_,i)=>({x:240+i*270,y:floor-[75,135,95,165][(i+k)%4],w:135,h:15}));
+    interior={k,label:building.label,returnX:player.x,returnY:player.y,returnCamera:cameraX,x:55,y:floor-player.h,vx:0,vy:0,jumps:0,ground:true,camera:0,floor,length,platforms,items:platforms.map((p,i)=>({x:p.x+55,y:p.y-28,w:20,h:20,got:false})),hazards:Array.from({length:7},(_,i)=>({x:410+i*285,y:floor-30,w:36,h:30,dead:false})),hits:0,age:0,stun:0};
+    player.vx=player.vy=0;playCollectSound('checkpoint');return true;
+  }
+  function leaveInterior(success){
+    const d=interior;
+    if(success&&!completedInteriors.has(d.k)){completedInteriors.add(d.k);money+=250;score+=d.items.filter(q=>q.got).length;playCollectSound('checkpoint');}
+    const next=walkthroughBuildings[d.k+1];
+    player.x=success?(next?next.x+next.w/2-player.w/2:d.k===2?9350:9700):d.returnX+75;
+    player.y=groundY-player.h;player.vx=player.vy=0;player.jumpsUsed=0;playerInvuln=90;player.attackTimer=0;
+    interior=null;snapCameraToPlayer();jumpPressed=attackPressed=enterPressed=throwPressed=false;
+  }
+  function updateInterior(){
+    const d=interior;d.age++;if(d.stun>0)d.stun--;
+    d.vx=keys.ArrowRight?4.6:keys.ArrowLeft?-4.6:0;
+    if(d.vx)player.facing=Math.sign(d.vx);
+    if(jumpPressed&&d.jumps<2){d.vy=-12;d.jumps++;d.ground=false;playJumpSound(d.jumps===2);}
+    jumpPressed=false;
+    if(attackPressed){player.attackTimer=11;playBlueprintSwing();}attackPressed=false;
+    if(player.attackTimer>0)player.attackTimer--;
+    const oldFeet=d.y+player.h;
+    d.x=clamp(d.x+d.vx,0,d.length-player.w);
+    d.vy+=.62;d.y+=d.vy;d.ground=false;
+    for(const p of [...d.platforms,{x:0,y:d.floor,w:d.length}]){
+      if(d.vy>=0&&oldFeet<=p.y&&d.y+player.h>=p.y&&d.x+player.w>p.x&&d.x<p.x+p.w){d.y=p.y-player.h;d.vy=0;d.jumps=0;d.ground=true;}
     }
-    portalTimer=46;
-    portalTeleported=false;
-    player.vx=0;player.vy=0;
-    playCollectSound('checkpoint');
-    return true;
+    const box={x:d.x,y:d.y,w:player.w,h:player.h};
+    for(const q of d.items)if(!q.got&&rectHit(box,q)){q.got=true;playCollectSound('checkpoint');}
+    for(const h of d.hazards){
+      if(h.dead)continue;
+      if(player.attackTimer>0&&Math.abs(h.x-d.x)<65&&Math.abs(h.y-d.y)<48){h.dead=true;playBlueprintImpact();continue;}
+      if(!d.stun&&rectHit(box,h)){d.hits++;d.stun=35;d.x=55;d.y=d.floor-player.h;d.vy=0;d.jumps=0;deathSound(false);break;}
+    }
+    d.camera=clamp(d.x-W*.3,0,d.length-W);
+    if(enterPressed){enterPressed=false;if(d.x<110){leaveInterior(false);return;}if(d.x>d.length-140&&d.items.filter(q=>q.got).length>=3){leaveInterior(true);return;}}
+  }
+  function renderInterior(){
+    const d=interior,k=d.k,c=d.camera;
+    const themes=[['#d8c8ac','#695747','#f3e6cc'],['#c5c7c5','#777d82','#e8e4db'],['#263b4c','#4b778b','#83d5e9'],['#b9a28a','#745a42','#e8c387']];
+    const [wall,trim,light]=themes[k];
+    ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.fillStyle=wall;ctx.fillRect(0,0,W,H);
+    for(let x=80;x<d.length;x+=260){
+      const xx=x-c;
+      ctx.fillStyle=trim;ctx.fillRect(xx,60,15,415);
+      ctx.fillStyle=light;ctx.fillRect(xx+25,90,190,160);
+      ctx.strokeStyle=trim;ctx.lineWidth=3;ctx.strokeRect(xx+25,90,190,160);
+      ctx.beginPath();ctx.moveTo(xx+120,90);ctx.lineTo(xx+120,250);ctx.stroke();
+      ctx.fillStyle=trim;
+      if(k===0){ctx.fillRect(xx+40,375,150,10);ctx.fillRect(xx+50,385,7,90);ctx.fillRect(xx+175,385,7,90);ctx.fillStyle='#fff';ctx.fillRect(xx+70,355,75,20);}
+      if(k===1){ctx.fillRect(xx+30,285,185,12);for(let j=0;j<7;j++)ctx.fillRect(xx+35+j*25,250,3,35);}
+      if(k===2){ctx.fillRect(xx+40,390,145,85);ctx.strokeStyle=light;ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(xx+95,390);ctx.lineTo(xx+75,330);ctx.lineTo(xx+140,305);ctx.stroke();}
+      if(k===3){for(let j=0;j<3;j++){ctx.fillRect(xx+35+j*45,420-j*15,42,55+j*15);ctx.strokeStyle=light;ctx.strokeRect(xx+35+j*45,420-j*15,42,55+j*15);}}
+    }
+    ctx.fillStyle=trim;ctx.fillRect(0,0,W,48);ctx.fillRect(0,d.floor,W,H-d.floor);
+    ctx.strokeStyle=light;ctx.lineWidth=2;for(let x=-(c%80);x<W;x+=80){ctx.beginPath();ctx.moveTo(x,d.floor);ctx.lineTo(x-35,H);ctx.stroke();}
+    for(const p of d.platforms){ctx.fillStyle=trim;ctx.fillRect(p.x-c,p.y,p.w,p.h);ctx.fillStyle=light;ctx.fillRect(p.x-c,p.y,p.w,3);}
+    for(const q of d.items)if(!q.got){ctx.fillStyle='#218bc4';ctx.fillRect(q.x-c,q.y,q.w,q.h);ctx.strokeStyle='#e6faff';ctx.strokeRect(q.x-c+3,q.y+3,14,14);}
+    for(const h of d.hazards)if(!h.dead){ctx.fillStyle='#a74a32';ctx.fillRect(h.x-c,h.y,h.w,h.h);ctx.fillStyle='#ffd276';ctx.fillRect(h.x-c+5,h.y+6,26,5);ctx.fillStyle='#30383c';ctx.fillRect(h.x-c+8,h.y+15,20,8);}
+    const got=d.items.filter(q=>q.got).length;
+    for(const [x,label] of [[15,'RETURN'],[d.length-95,got>=3?'EXIT':'LOCKED']]){ctx.fillStyle='#25343d';ctx.fillRect(x-c,365,65,110);ctx.fillStyle=got>=3?'#a4e6ae':'#f5ce82';ctx.font='bold 12px system-ui';ctx.fillText(label,x-c+5,385);}
+    const saved={x:player.x,y:player.y,vx:player.vx,onGround:player.onGround},cam=cameraX;
+    Object.assign(player,{x:d.x,y:d.y,vx:d.vx,onGround:d.ground});cameraX=c;drawPlayer();Object.assign(player,saved);cameraX=cam;
+    ctx.fillStyle='rgba(12,20,28,.85)';ctx.fillRect(12,12,420,75);ctx.fillStyle='#fff';ctx.font='bold 22px system-ui';ctx.fillText(d.label+' — INTERIOR',25,39);ctx.font='15px system-ui';ctx.fillText('Collect 3 drawings • '+got+'/3 • ↓ at exit',25,64);
+    if(d.stun){ctx.fillStyle='#fff';ctx.font='bold 18px system-ui';ctx.fillText('Entrance checkpoint',W/2-90,110);}
+    stats.textContent=d.label+' | Drawings '+got+'/3 | Hits '+d.hits+' | Enter at doors';
   }
 
   function update(){
     frame++;
     if(gameOver || win) return;
+    if(interior){updateInterior();return;}
     if(deathFX){
       deathFX.age++;
       if(deathFX.age===48){
@@ -1425,7 +1480,7 @@
       ctx.fillStyle='rgba(8,18,27,.90)';ctx.fillRect(doorX-74,groundY-142,148,31);
       ctx.strokeStyle='#66d2ff';ctx.lineWidth=2;ctx.strokeRect(doorX-74,groundY-142,148,31);
       ctx.shadowBlur=0;ctx.fillStyle='#fff';ctx.font='700 13px system-ui';
-      ctx.fillText('↓  ENTER SHORTCUT',doorX,groundY-121);
+      ctx.fillText('↓  ENTER BUILDING',doorX,groundY-121);
       ctx.restore();
     }
   }
@@ -1620,6 +1675,7 @@
     ctx.restore();
   }
   function render(){
+    if(interior){renderInterior();return;}
     ctx.setTransform(1,0,0,1,0,0);
     ctx.globalAlpha=1;
     ctx.clearRect(0,0,W,H);
